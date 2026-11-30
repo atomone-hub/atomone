@@ -275,6 +275,7 @@ func NewAtomOneApp(
 			// If TxFeeChecker is nil the default ante TxFeeChecker is used
 			TxFeeChecker:     nil,
 			DynamicfeeKeeper: app.DynamicfeeKeeper,
+			RecoveryLock:     app.RecoveryLock,
 		},
 	)
 	if err != nil {
