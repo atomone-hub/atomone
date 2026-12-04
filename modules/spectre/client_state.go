@@ -164,6 +164,10 @@ func (cs *ClientState) initialize(
 			"client latest slot %d does not match consensus slot %d", cs.LatestSlot, consensusState.Slot)
 	}
 
+	if err := cs.validateTimestampAtSlot(consensusState.Slot, consensusState.Timestamp); err != nil {
+		return err
+	}
+
 	setClientState(ctx, clientStore, cdc, cs)
 	setConsensusState(ctx, clientStore, cdc, consensusState, cs.GetLatestHeight())
 	return nil

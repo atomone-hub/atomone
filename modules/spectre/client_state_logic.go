@@ -1,6 +1,8 @@
 package spectre
 
 import (
+	"math/bits"
+
 	errorsmod "cosmossdk.io/errors"
 )
 
@@ -55,6 +57,61 @@ func (cs *ClientState) computeSlotAtTimestamp(timestampSeconds uint64) (uint64, 
 		return 0, errorsmod.Wrap(ErrInvalidClientState, "seconds per slot must be non-zero")
 	}
 	return (timestampSeconds-cs.GenesisTime)/cs.SecondsPerSlot + cs.GenesisSlot, nil
+}
+
+// computeTimestampAtSlot returns the execution payload timestamp required
+// at the given beacon slot: genesis_time + (slot - genesis_slot) * seconds_per_slot.
+// The Ethereum consensus spec requires execution_payload.timestamp to equal
+// this value. The arithmetic is overflow-checked.
+func (cs *ClientState) computeTimestampAtSlot(slot uint64) (uint64, error) {
+	if slot < cs.GenesisSlot {
+		return 0, errorsmod.Wrapf(ErrInvalidHeader, "slot %d precedes genesis slot %d", slot, cs.GenesisSlot)
+	}
+	if cs.SecondsPerSlot == 0 {
+		return 0, errorsmod.Wrap(ErrInvalidClientState, "seconds per slot must be non-zero")
+	}
+	delta := slot - cs.GenesisSlot
+	hi, lo := bits.Mul64(delta, cs.SecondsPerSlot)
+	if hi != 0 {
+		return 0, errorsmod.Wrap(ErrInvalidHeader, "slot timestamp overflows")
+	}
+	ts, carry := bits.Add64(cs.GenesisTime, lo, 0)
+	if carry != 0 {
+		return 0, errorsmod.Wrap(ErrInvalidHeader, "slot timestamp overflows")
+	}
+	return ts, nil
+}
+
+// validateTimestampAtSlot checks that timestamp is a safe seconds value and
+// equals the consensus-spec timestamp of the given slot.
+func (cs *ClientState) validateTimestampAtSlot(slot, timestamp uint64) error {
+	if err := validateTimestampSeconds(timestamp); err != nil {
+		return err
+	}
+	expected, err := cs.computeTimestampAtSlot(slot)
+	if err != nil {
+		return err
+	}
+	if timestamp != expected {
+		return errorsmod.Wrapf(ErrInvalidHeader,
+			"execution timestamp %d does not match slot %d (expected %d)", timestamp, slot, expected)
+	}
+	return nil
+}
+
+// validateExecutionTimestamp applies the update-path timestamp checks: the
+// new execution timestamp must be a safe seconds value, must not go backwards
+// relative to the stored consensus timestamp, and must equal the
+// consensus-spec timestamp of the finalized slot.
+func (cs *ClientState) validateExecutionTimestamp(prevTimestamp, finalizedSlot, timestamp uint64) error {
+	if err := cs.validateTimestampAtSlot(finalizedSlot, timestamp); err != nil {
+		return err
+	}
+	if timestamp < prevTimestamp {
+		return errorsmod.Wrapf(ErrInvalidHeader,
+			"execution timestamp %d precedes stored timestamp %d", timestamp, prevTimestamp)
+	}
+	return nil
 }
 
 // computeEpochAtSlot returns the epoch containing the slot.
@@ -578,7 +635,15 @@ var domainTypeSyncCommittee = [4]byte{0x07, 0x00, 0x00, 0x00}
 func (cs *ClientState) verifyHeader(consState *ConsensusState, currentTimestampSeconds uint64, header *Header) error {
 	// Rejects a Gloas-format finalized header whose execution header is missing
 	// or does not hash to the proven block hash, before any signature work.
-	if _, err := finalizedExecutionSummary(header); err != nil {
+	execution, err := finalizedExecutionSummary(header)
+	if err != nil {
+		return err
+	}
+	if err := cs.validateExecutionTimestamp(
+		consState.Timestamp,
+		header.ConsensusUpdate.FinalizedHeader.Beacon.Slot,
+		execution.timestamp,
+	); err != nil {
 		return err
 	}
 
@@ -804,6 +869,10 @@ func (cs *ClientState) updateConsensusState(consState *ConsensusState, header *H
 		if header.ConsensusUpdate.NextSyncCommittee != nil {
 			newConsState.NextSyncCommittee = header.ConsensusUpdate.NextSyncCommittee.summarize()
 		}
+	}
+
+	if err := cs.validateExecutionTimestamp(consState.Timestamp, updateFinalizedSlot, execution.timestamp); err != nil {
+		return nil, nil, err
 	}
 
 	newConsState.Slot = updateFinalizedSlot
