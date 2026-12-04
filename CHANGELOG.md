@@ -27,6 +27,7 @@
 - fix(10-gno): bind validator addresses to pubkeys and bound PartSetHeader.Total during conversion [#367](https://github.com/atomone-hub/atomone/pull/367)
 - fix(10-gno): compare light-client trust level without int64 narrowing [#388](https://github.com/atomone-hub/atomone/pull/388)
 - Shorten the `amino.name` of `x/coredaos` `MsgExtendVotingPeriod` to fit the Ledger name length limit [#387](https://github.com/atomone-hub/atomone/pull/387)
+- Disable `SIGN_MODE_DIRECT_AUX` [#399](https://github.com/atomone-hub/atomone/pull/399)
 
 ### IMPROVEMENTS
 
