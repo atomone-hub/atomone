@@ -43,6 +43,7 @@ import (
 	"github.com/cosmos/cosmos-sdk/std"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	"github.com/cosmos/cosmos-sdk/types/module"
+	signingtypes "github.com/cosmos/cosmos-sdk/types/tx/signing"
 	"github.com/cosmos/cosmos-sdk/version"
 	"github.com/cosmos/cosmos-sdk/x/auth"
 	"github.com/cosmos/cosmos-sdk/x/auth/ante"
@@ -69,6 +70,13 @@ var (
 	DefaultNodeHome string
 
 	Upgrades = []upgrades.Upgrade{v42.Upgrade, v5.Upgrade}
+
+	// SignModes are the sign modes accepted for transactions. SIGN_MODE_DIRECT_AUX
+	// is not enabled: AtomOne has no tip or aux-to-fee flow that needs it.
+	SignModes = []signingtypes.SignMode{
+		signingtypes.SignMode_SIGN_MODE_DIRECT,
+		signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON,
+	}
 )
 
 var (
@@ -130,7 +138,7 @@ func NewAtomOneApp(
 	})
 	appCodec := codec.NewProtoCodec(interfaceRegistry)
 	legacyAmino := codec.NewLegacyAmino()
-	txConfig := authtx.NewTxConfig(appCodec, authtx.DefaultSignModes)
+	txConfig := authtx.NewTxConfig(appCodec, SignModes)
 
 	if err := interfaceRegistry.SigningContext().Validate(); err != nil {
 		panic(err)
