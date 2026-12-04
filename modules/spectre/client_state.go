@@ -164,7 +164,10 @@ func (cs *ClientState) initialize(
 			"client latest slot %d does not match consensus slot %d", cs.LatestSlot, consensusState.Slot)
 	}
 
-	if err := cs.validateTimestampAtSlot(consensusState.Slot, consensusState.Timestamp); err != nil {
+	// Initialize uses the relaxed slot-time rule so a Gloas client such as
+	// spectre-1, whose stored timestamp belongs to the parent payload, can
+	// be recreated from its current state.
+	if err := cs.validateTimestampAtOrBeforeSlot(consensusState.Slot, consensusState.Timestamp); err != nil {
 		return err
 	}
 

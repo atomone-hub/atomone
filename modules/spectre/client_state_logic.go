@@ -82,8 +82,31 @@ func (cs *ClientState) computeTimestampAtSlot(slot uint64) (uint64, error) {
 	return ts, nil
 }
 
+// impliedSlotAtTimestamp returns the unique slot s such that
+// timestamp == genesis_time + (s - genesis_slot) * seconds_per_slot.
+// It errors if the timestamp precedes genesis or is not on a slot boundary.
+func (cs *ClientState) impliedSlotAtTimestamp(timestamp uint64) (uint64, error) {
+	if timestamp < cs.GenesisTime {
+		return 0, errorsmod.Wrapf(ErrInvalidHeader, "timestamp %d precedes genesis time %d", timestamp, cs.GenesisTime)
+	}
+	if cs.SecondsPerSlot == 0 {
+		return 0, errorsmod.Wrap(ErrInvalidClientState, "seconds per slot must be non-zero")
+	}
+	delta := timestamp - cs.GenesisTime
+	if delta%cs.SecondsPerSlot != 0 {
+		return 0, errorsmod.Wrapf(ErrInvalidHeader,
+			"timestamp %d is not aligned to a %d-second slot boundary", timestamp, cs.SecondsPerSlot)
+	}
+	s, carry := bits.Add64(cs.GenesisSlot, delta/cs.SecondsPerSlot, 0)
+	if carry != 0 {
+		return 0, errorsmod.Wrap(ErrInvalidHeader, "implied slot overflows")
+	}
+	return s, nil
+}
+
 // validateTimestampAtSlot checks that timestamp is a safe seconds value and
-// equals the consensus-spec timestamp of the given slot.
+// equals the consensus-spec timestamp of the given slot. Used on pre-Gloas
+// updates, where the execution payload belongs to the same beacon slot.
 func (cs *ClientState) validateTimestampAtSlot(slot, timestamp uint64) error {
 	if err := validateTimestampSeconds(timestamp); err != nil {
 		return err
@@ -99,12 +122,49 @@ func (cs *ClientState) validateTimestampAtSlot(slot, timestamp uint64) error {
 	return nil
 }
 
+// validateTimestampAtOrBeforeSlot is the Gloas-safe slot-time rule: the
+// timestamp must be a safe seconds value, fall on a slot boundary, and
+// belong to a slot at or before finalizedSlot. Post-Gloas the proven hash
+// is the bid's parent_block_hash, so the timestamp may belong to an earlier
+// slot, including more than one slot back after missed slots.
+func (cs *ClientState) validateTimestampAtOrBeforeSlot(finalizedSlot, timestamp uint64) error {
+	if err := validateTimestampSeconds(timestamp); err != nil {
+		return err
+	}
+	s, err := cs.impliedSlotAtTimestamp(timestamp)
+	if err != nil {
+		return err
+	}
+	if s > finalizedSlot {
+		return errorsmod.Wrapf(ErrInvalidHeader,
+			"execution timestamp %d is slot %d, which is after finalized slot %d", timestamp, s, finalizedSlot)
+	}
+	return nil
+}
+
+// executionTimestampMustMatchSlot reports whether an update at slot must
+// have a payload timestamp equal to that slot's time. That is the pre-Gloas
+// consensus-spec rule. It is only enforced when the fork can be determined
+// from the client state's fork parameters (a scheduled Gloas epoch and a
+// known slots-per-epoch); otherwise the relaxed at-or-before rule is used.
+func (cs *ClientState) executionTimestampMustMatchSlot(slot uint64) bool {
+	if cs.SlotsPerEpoch == 0 || cs.ForkParameters.Gloas.Epoch == 0 {
+		return false
+	}
+	return !cs.isGloasEpoch(cs.computeEpochAtSlot(slot))
+}
+
 // validateExecutionTimestamp applies the update-path timestamp checks: the
-// new execution timestamp must be a safe seconds value, must not go backwards
-// relative to the stored consensus timestamp, and must equal the
-// consensus-spec timestamp of the finalized slot.
+// new execution timestamp must be a safe seconds value, must not go
+// backwards relative to the stored consensus timestamp, and must be a
+// valid slot time at or before the finalized beacon slot. Pre-Gloas updates
+// additionally require the timestamp to equal the finalized slot's time.
 func (cs *ClientState) validateExecutionTimestamp(prevTimestamp, finalizedSlot, timestamp uint64) error {
-	if err := cs.validateTimestampAtSlot(finalizedSlot, timestamp); err != nil {
+	if cs.executionTimestampMustMatchSlot(finalizedSlot) {
+		if err := cs.validateTimestampAtSlot(finalizedSlot, timestamp); err != nil {
+			return err
+		}
+	} else if err := cs.validateTimestampAtOrBeforeSlot(finalizedSlot, timestamp); err != nil {
 		return err
 	}
 	if timestamp < prevTimestamp {
