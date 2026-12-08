@@ -185,8 +185,13 @@ func TestPruneOnUpdate(t *testing.T) {
 		TrustedSlot: latestSlot,
 		ConsensusUpdate: LightClientUpdate{
 			FinalizedHeader: LightClientHeader{
-				Beacon:    BeaconBlockHeader{Slot: finalizedSlot},
-				Execution: &ExecutionPayloadHeader{StateRoot: make([]byte, 32)},
+				Beacon: BeaconBlockHeader{Slot: finalizedSlot},
+				Execution: &ExecutionPayloadHeader{
+					StateRoot: make([]byte, 32),
+					// GenesisTime and GenesisSlot are zero on this synthetic
+					// client, so the spec timestamp is finalizedSlot * seconds_per_slot.
+					Timestamp: finalizedSlot * 12,
+				},
 			},
 		},
 	}

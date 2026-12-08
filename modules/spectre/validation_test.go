@@ -128,6 +128,7 @@ func TestConsensusStateValidateBasic(t *testing.T) {
 		{"zero slot", func(cs *ConsensusState) { cs.Slot = 0 }},
 		{"short state root", func(cs *ConsensusState) { cs.StateRoot = make([]byte, 31) }},
 		{"zero timestamp", func(cs *ConsensusState) { cs.Timestamp = 0 }},
+		{"overflowing timestamp", func(cs *ConsensusState) { cs.Timestamp = maxTimestampSeconds + 1 }},
 		{"short current committee hash", func(cs *ConsensusState) {
 			cs.CurrentSyncCommittee.PubkeysHash = make([]byte, 31)
 		}},
