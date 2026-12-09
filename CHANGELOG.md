@@ -13,7 +13,7 @@
 
 ### DEPENDENCIES
 
-- Bump CometBFT to v0.38.25 [#395](https://github.com/atomone-hub/atomone/pull/395)
+- Bump CometBFT to v0.38.27 and AtomOne SDK to v0.500.7
 
 ### FEATURES
 
