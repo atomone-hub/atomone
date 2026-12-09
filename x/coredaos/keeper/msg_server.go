@@ -3,6 +3,7 @@ package keeper
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"cosmossdk.io/collections"
 	"cosmossdk.io/errors"
@@ -325,6 +326,10 @@ func (ms MsgServer) ExtendVotingPeriod(goCtx context.Context, msg *types.MsgExte
 		return nil, errors.Wrapf(err, "error setting proposal")
 	}
 
+	if err := ms.respaceQuorumChecks(ctx, proposal.Id, newEndTime); err != nil {
+		return nil, errors.Wrapf(err, "error rescheduling quorum checks")
+	}
+
 	logger.Info(
 		"voting period extended",
 		"proposal", proposal.Id,
@@ -345,6 +350,57 @@ func (ms MsgServer) ExtendVotingPeriod(goCtx context.Context, msg *types.MsgExte
 	})
 
 	return &types.MsgExtendVotingPeriodResponse{}, nil
+}
+
+// respaceQuorumChecks spreads the pending ADR-001 quorum checks of a proposal
+// whose voting period was extended over the time left until the new end time,
+// so that the last check still happens at the end of voting.
+//
+// The gov EndBlocker spaces the checks over the current voting end time but
+// stops after QuorumCheckCount of them. Once the quorum timeout has passed
+// (QuorumChecksDone > 0), the remaining checks would end before an extended
+// end time; the entry is then replaced by one that runs QuorumCheckCount checks
+// between now and the new end time. Before the timeout the entry is left as
+// is, since its checks are spaced over the extended end time already. Without
+// an entry (quorum checks disabled, or quorum already reached) there is
+// nothing to do.
+func (ms MsgServer) respaceQuorumChecks(ctx sdk.Context, proposalID uint64, newEndTime time.Time) error {
+	var (
+		key   collections.Pair[time.Time, uint64]
+		entry govv1.QuorumCheckQueueEntry
+		found bool
+	)
+	err := ms.k.govKeeper.QuorumCheckQueue.Walk(ctx, nil, func(k collections.Pair[time.Time, uint64], v govv1.QuorumCheckQueueEntry) (bool, error) {
+		if k.K2() == proposalID {
+			key, entry, found = k, v, true
+			return true, nil
+		}
+		return false, nil
+	})
+	if err != nil {
+		return err
+	}
+	if !found || entry.QuorumChecksDone == 0 || entry.QuorumCheckCount == 0 {
+		return nil
+	}
+
+	now := ctx.BlockTime()
+	interval := newEndTime.Sub(now) / time.Duration(entry.QuorumCheckCount)
+	nextCheck := now.Add(interval)
+	if interval <= 0 || nextCheck.After(newEndTime) {
+		nextCheck = newEndTime
+	}
+
+	// The gov EndBlocker derives the interval between checks from
+	// QuorumTimeoutTime and counts the checks done, so with these values it
+	// runs the checks at now + i*interval, the last one at newEndTime.
+	entry.QuorumTimeoutTime = &now
+	entry.QuorumChecksDone = 1
+
+	if err := ms.k.govKeeper.QuorumCheckQueue.Remove(ctx, key); err != nil {
+		return err
+	}
+	return ms.k.govKeeper.QuorumCheckQueue.Set(ctx, collections.Join(nextCheck, proposalID), entry)
 }
 
 // VetoProposal allows the signer to veto a proposal.

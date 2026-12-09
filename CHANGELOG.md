@@ -27,6 +27,7 @@
 - fix(10-gno): bind validator addresses to pubkeys and bound PartSetHeader.Total during conversion [#367](https://github.com/atomone-hub/atomone/pull/367)
 - fix(10-gno): compare light-client trust level without int64 narrowing [#388](https://github.com/atomone-hub/atomone/pull/388)
 - Shorten the `amino.name` of `x/coredaos` `MsgExtendVotingPeriod` to fit the Ledger name length limit [#387](https://github.com/atomone-hub/atomone/pull/387)
+- Re-space the ADR-001 quorum checks when a Core DAO extends the voting period [#398](https://github.com/atomone-hub/atomone/pull/398)
 
 ### IMPROVEMENTS
 
